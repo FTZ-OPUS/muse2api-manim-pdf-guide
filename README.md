@@ -1,6 +1,6 @@
 # Muse2API 实战复刻指南：反代 Meta 个人智能体 Muse 接入 Manim 视频与 LaTeX PDF 答疑
 
-> 一份从 0 到 1 完整跑通的实战记录：在 4 核 4G Linux 服务器上部署 `muse2api` 反代 Meta 个人智能体（`muse.ai` 每周免费 1 亿计算额度），攻克 **Cookie 抓取导入**、**LaTeX 排版 PDF 答疑防 KaTeX 破坏**、**Manim 动画代码首行语言标签报错** 三大核心难点，最终实现稳定出片与出 PDF。
+> 一份从 0 到 1 的实战记录：在 4 核 Linux 服务器上部署 `muse2api`，把 Muse 网页会话接成网站可调用的 OpenAI 兼容接口，并由网站本机的 XeLaTeX 和 Manim 完成 PDF 与 MP4 渲染。文中的额度和耗时来自特定账号与样例，可能随 Muse 服务、账号和任务变化。
 
 ---
 
@@ -21,8 +21,8 @@ flowchart LR
     A["用户 / 网站前端 / QQ 机器人"] --> B["后端服务 (Manim / LaTeX PDF)"]
     B -->|"OpenAI /v1/chat/completions<br/>model: muse-spark"| C["muse2api 容器 (:18610)<br/>Chromium CDP + 账号池"]
     C -->|"维持 Cookie 会话<br/>每 15 分钟自动保活"| D["Meta 个人智能体 (muse.ai)"]
-    B -->|"1. 剥离首行 python 标签"| E["Manim 渲染引擎 → MP4"]
-    B -->|"2. 强制 ```latex 代码块"| F["XeLaTeX 两遍编译 → PDF"]
+    B -->|"提取并校验 Python/Manim 源码"| E["Manim 渲染引擎 → MP4"]
+    B -->|"提取 Muse LaTeX 正文，套网站模板"| F["XeLaTeX 两遍编译 → PDF"]
 ```
 
 ---
@@ -92,8 +92,8 @@ curl -s http://127.0.0.1:18610/v1/models \
 
 提供三种实操方案，按上手难度从低到高排序：
 
-### 方案 A：使用桌面端 AI Agent 辅助抓取（本次实战最终方案）
-如果你不熟悉浏览器开发者工具或扩展加载，可以直接让具备本机桌面操作能力的 AI（例如 **GPT-6.3 Astra**）在你已经登录 `muse.ai` 的本机 Chrome 中自动读取 Cookie，或协助完成扩展导入，最省心。
+### 方案 A：桌面端 AI Agent 协助安装扩展
+如果你不熟悉扩展加载，可以让桌面 Agent 帮忙打开管理页、下载并安装官方扩展。由账号本人在已登录 Muse 的 Chrome 中点击扩展的 **Read & Import（读取并导入）**，把会话直接交给自己管理的 Muse2API 服务器。不要把 Cookie 粘贴进聊天、截图、Issue 或代码仓库。
 
 ### 方案 B：使用 `muse2api` 官方配套 Chrome 扩展（推荐）
 1. 从服务器下载 `/opt/muse2api/extension` 文件夹（或直接在 `http://<服务器IP>:18610` 管理页下载扩展 zip 并解压）；
@@ -134,8 +134,8 @@ curl -s http://127.0.0.1:18610/v1/models \
 2. **解析器增强**：在 `extract_qa_output()` 中优先提取包含 `\documentclass` 的 ` ```latex / ```tex ` 代码块，并剥离末尾残留的 `<<<TEX>>>` 标记。
 
 ### 实测效果
-- AI 撰写完整 LaTeX 讲义：**`18 秒`**
-- `xelatex` 两遍编译 + 容错守卫出片：**总耗时 `44.4 秒`**，成功生成 `56 KB` 精美排版 PDF。
+- 一次网站答疑任务成功返回完整 LaTeX 讲义，网站使用 XeLaTeX 编译出 PDF。
+- `xelatex` 两遍编译 + 容错守卫出片：原记录为 **总耗时 `44.4 秒`**，样例 PDF `56 KB`。耗时与文件大小只描述当时那次运行。
 
 ---
 
@@ -167,11 +167,55 @@ code = re.sub(r"^(?:python3?|py)\s*\n+", "", code, flags=re.I)
 ### 实测效果
 - AI 编写 Manim 代码：**`16 秒`**，一次通过安全检查
 - Manim 渲染 + 抽帧画面复核：**`43 秒`**，0 重试一次通过
-- **全程总耗时：`59 秒`**，顺利输出完整 MP4 动画。
+- **全程总耗时：`59 秒`**，当次运行输出完整 MP4 动画。这个数字是单条样例的记录，不代表每条任务都能在 59 秒内完成。
 
 ---
 
-## 六、快速验证脚本
+## 六、网站实际接入：Muse 写内容，网站负责 PDF 和视频渲染
+
+这里的“反代能做 PDF 和视频”指 Muse 作为网站选中的模型线路，负责返回答疑 LaTeX 或 Manim Python 源码。最终文件由网站自己的 Linux 渲染环境生成。PDF 使用服务器上的 XeLaTeX、ctex 和 Fandol 中文字体。视频使用服务器上的 Manim 渲染器并输出 MP4。
+
+网站的 PDF 答疑入口把所选线路明确传为 `muse`，并保存实际线路。Muse 请求要求返回完整的 LaTeX 文档、TikZ 图和 `MUSE_QA_COMPLETE` 结束标记。反代对 Muse 答疑启用完整回复等待逻辑，忽略“正在准备”一类中间消息，只在收到 `\\end{document}` 和结束标记后把结果交给网站。超时则报任务失败，不能把中间状态误当成完整答案。
+
+网站收到回复后执行以下检查和编译步骤：
+
+1. 从 Muse 的 `latex` 代码块提取完整文档，必须同时包含 `\\begin{document}` 与 `\\end{document}`。
+2. 保留 Muse 写出的题目、证明、公式和 TikZ 配图正文，将正文放进网站固定的 ctex/tcolorbox 页眉模板。Muse 自带的文档骨架、页眉设置和布局选项不会覆盖网站样式。
+3. 用 `xelatex -no-shell-escape -halt-on-error` 编译两遍。Muse 路线编译失败时，任务报告 LaTeX 错误并结束，不发布残缺 PDF。
+4. 成功后网站把 PDF 存入用户媒体目录，按已有任务接口提供预览和下载。
+
+视频工坊沿用同一个 `muse` 模型路由，但流程是 Manim 源码渲染：
+
+1. Muse 按网站提示生成 Manim 场景代码，其中数学曲线、几何图形和动画由 Muse 写进场景。
+2. `extract_code()` 提取代码块，并移除 Muse 页面 DOM 抓取后偶尔残留在首行的 `python`/`py` 标签。
+3. 网站先用 AST 与安全规则检查代码。未通过时把具体规则反馈给 Muse 重写。
+4. 检查通过后由网站 Manim worker 实际渲染。若渲染报错，网站把 traceback 发回 Muse 修复并按配置重试。渲染成功后网站存储并交付 MP4。
+
+这条链路把文件格式和渲染工具固定在网站侧，所以 Muse 的 LaTeX 或 TikZ 内容不会被网页 KaTeX 直接当作 PDF 排版，Manim 代码也由真实渲染器验证。它能保证只有格式完整、编译或渲染成功的结果才标记完成并交付。模型每次生成的数学内容、TikZ 图和 Python 代码仍可能出错，Muse 上游也可能超时或不可用。遇到这些情况时，任务应显示失败和错误信息，不应伪报成功。
+
+### 端到端验证记录
+
+| 网站任务 | Muse 返回内容 | 网站后处理 | 结果 |
+| --- | --- | --- | --- |
+| `#712` 视频任务 | Manim 场景 Python 源码 | Muse 线路生成源码，网站 Manim worker 渲染 | 成功保存 MP4 |
+| `#715` 托勒密定理答疑 | 完整证明、公式和 TikZ 圆内接四边形图 | 网站清理 LaTeX 文档骨架，使用固定模板和 XeLaTeX | 两页 PDF，包含 Muse 生成的辅助点与连线图 |
+
+这些是 2026-12-12 的运行记录。`#715` 的 PDF 和 TikZ 图由 Muse 经反代返回，网站自动排版编译，没有人工补图或手改 PDF。模型答案仍应检查内容正确性，尤其是模型偶尔会在正确证明后附上自相矛盾的边界示例。
+
+### 自己的网站如何接入
+
+- Muse2API 在本机或服务器监听 `18610`，网站后端通过 `Authorization: Bearer <MUSE2API_KEY>` 请求 `POST /v1/chat/completions`。
+- 网站的模型线路配置设置 `base_url` 为 `http://127.0.0.1:18610/v1`，模型名使用 `muse-spark`，路由标识保存为 `muse`。
+- 给 Muse PDF 请求加上完整 LaTeX 代码块和结束标记约束。反代端等待结束标记与 `\\end{document}`，防止把进度气泡当作完整答案。
+- PDF 使用网站维护的模板，固定中文字体、颜色、页眉和页面参数。只把 Muse 正文和 TikZ 代码交给 XeLaTeX。
+- 视频请求要求 Muse 返回 Manim 场景代码，服务器提取、验证、渲染、按错误反馈重试。不要把生成 MP4 的职责仅交给聊天文本回复。
+- 把 Muse API key、Cookie 与服务器登录态放在服务器密钥配置或环境变量中，限制管理端口访问，并确保 `.env`、浏览器数据目录和 Cookie 文件不进 Git。
+
+若上游 Muse 或 `muse2api` 版本改变了页面 DOM、响应停止按钮或会话行为，需重新跑一次网站端到端的 PDF 与 MP4 任务。健康检查 `/readyz` 只能证明反代进程和账号已就绪，不能代替真实出片验证。
+
+---
+
+## 七、快速验证脚本
 
 导入 Cookie 后，可直接运行本仓库自带的验证脚本检查账号池、对话连通性与代码块输出：
 
