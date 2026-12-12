@@ -1,0 +1,15 @@
+services:
+  muse2api:
+    build: /opt/muse2api
+    image: muse2api:latest
+    container_name: muse2api
+    init: true
+    restart: always
+    shm_size: "512m"
+    mem_limit: "1200m"
+    ports:
+      - "18610:18610"
+    env_file:
+      - .env
+    volumes:
+      - ./data:/app/data
