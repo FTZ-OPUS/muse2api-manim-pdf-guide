@@ -215,7 +215,36 @@ code = re.sub(r"^(?:python3?|py)\s*\n+", "", code, flags=re.I)
 
 ---
 
-## 七、快速验证脚本
+## 七、底层补丁：让 `muse-spark` 支持原生多模态识图（OpenAI `image_url`）
+
+### 1. 问题现象与根因
+Meta Muse 网页端本身支持上传图片并识别内容，但原版 `muse2api` 在 `/v1/chat/completions` 的 `_content_text()` 中直接把 OpenAI 多模态字段 `{"type": "image_url", ...}` 替换成了纯文本 `"[图片]"`，没有把图片附件传给浏览器，导致模型回复「只看到 `[图片]` 占位符，看不到原图」。
+
+### 2. 一键修复（复用 `muse2api` 内置附件上传通道）
+`engine.py` 原本就为文生图/改图实现了 `self._attach_images()`。只需两步即可打通对话识图：
+1. 在 `app.py` 提取 `messages` 中的所有 `image_url`（支持 `data:image/png;base64,...` 和公网图片 URL），经 `_prepare_reference_images()` 预处理后透传给 `safe_chat_stream()`；
+2. 在 `engine.py` 的 `chat_stream()` 发送文本前调用 `self._attach_images(list(reference_images))`。
+
+本仓库已提供一键补丁脚本 `scripts/patch_muse_vision.py`：
+
+```bash
+# 1. 在宿主机 /opt/muse2api 上打补丁
+python3 scripts/patch_muse_vision.py /opt/muse2api
+
+# 2. 若容器仅挂载了 /app/data，需同步进容器并重启
+docker cp /opt/muse2api/engine.py muse2api:/app/engine.py
+docker cp /opt/muse2api/app.py muse2api:/app/app.py
+docker restart muse2api
+```
+
+### 3. 实测效果
+发送含算式 `2026 + 7 = ?` 的 Base64 PNG 图片至 `POST /v1/chat/completions`（`model: "muse-spark"`）：
+- **修复前**：返回「图片没有传过来，我这边只看到 `[图片]` 占位符」；
+- **修复后**：耗时 **16.69s**，准确识别并返回「图片里的算式是 `2026 + 7 = ?`，计算结果是 `2033`」。
+
+---
+
+## 八、快速验证脚本
 
 导入 Cookie 后，可直接运行本仓库自带的验证脚本检查账号池、对话连通性与代码块输出：
 
@@ -235,7 +264,8 @@ python3 scripts/test_muse_api.py
 ├── docker-compose.yml             # 适配 4G 小内存服务器的 Compose 配置
 ├── .env.example                   # 脱敏环境变量模板
 ├── scripts/
-│   └── test_muse_api.py           # 账号池 + muse-spark 连通性一键测试脚本
+│   ├── test_muse_api.py           # 账号池 + muse-spark 连通性一键测试脚本
+│   └── patch_muse_vision.py       # 一键开启 muse-spark 原生多模态识图（image_url）补丁
 └── snippets/
     ├── extract_code.py            # Manim/Python 代码提取（修复首行裸 python 标签）
     └── extract_qa_output.py       # LaTeX PDF 提取（防 KaTeX 破坏 + 代码块提取）
