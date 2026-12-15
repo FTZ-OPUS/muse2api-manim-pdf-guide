@@ -273,3 +273,24 @@ python3 scripts/test_muse_api.py
 
 ## 免责声明
 本项目仅记录技术集成方案与个人学习研究过程中的排错经验，不含任何账号凭证或密钥。请遵守相关平台服务条款，合理使用。
+
+
+---
+
+## ✍️ 逐笔带算手写视频引擎 2.0（`handwrite_engine/`）
+
+本仓库现已内置完整的 **1080p 逐笔手写答题卡 + 逐行音画同步配音引擎**（`handwrite_engine/`）：
+
+- **一次 LLM 产出板书 + 逐行口播**：每条 `text` / `display` / `final` / `sketch` 自带纯中文 `speech` 字段。
+- **音频驱动笔迹时间轴（Audio-Driven Retiming）**：4 线程并发调用 MiniMax-Speech 合成每行配音，`ffprobe` 精确测时长，动态微调该行落笔时长至自然手速区间（`0.60x ~ 1.45x`），再用 `ffmpeg adelay + amix (normalize=0)` 毫秒级贴回音轨，实现真正「边写边讲、零漂移」。
+- **双音色支持**：内置 `female`（`female-shaonv` 清脆少女音）与 `male`（`male-qn-qingse` 清澈青年音）。
+- **护眼死区平滑镜头（`renderer.py`）**：笔尖在画面 `16% ~ 72%` 舒适区书写/画图时镜头完全静止，告别写分式或画椭圆时的上下抖动。
+- **3 色手绘示意图（`sketch_strokes.py`）**：支持蓝黑/墨绿/红笔三色手绘坐标系、曲线、圆弧、奇点空心圆、虚线、箭头与手写标注。
+
+### 快速复现宣传片示例（格林公式与奇点挖洞法）
+
+```bash
+export MAGPIE_BASE_URL="http://127.0.0.1:3430"
+export MAGPIE_API_KEY="sk-your-api-key"
+python3 handwrite_engine/examples/promo_green_formula.py promo_green_formula.mp4
+```
